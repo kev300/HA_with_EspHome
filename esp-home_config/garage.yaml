@@ -2,6 +2,8 @@ esp32:
   board: nodemcu-32s
   framework:
     type: esp-idf
+    advanced:
+      flash_chip: generic
     #sdkconfig_options:
     #  CONFIG_ESP32_DEFAULT_CPU_FREQ_240: "y"
     #  CONFIG_ESP32_DEFAULT_CPU_FREQ_MHZ: "240"
@@ -55,10 +57,10 @@ esphome:
   project:
     name: "garage.controller"
     version: 1.0.0
-  on_boot:
-    priority: 400
-    then:
-      - switch.turn_off: ble_jk
+#  on_boot:
+#    priority: 400
+#    then:
+#      - switch.turn_off: ble_jk
 
 preferences:
   flash_write_interval: 20min
@@ -155,9 +157,9 @@ interval:
                   # just connected now
                   - logger.log: API is connected!
                   - lambda: "id(api_connection) = true;"
-                  - switch.turn_on: ble_jk
-                  - esp32_ble_tracker.start_scan:
-                      continuous: true
+                  #- switch.turn_on: ble_jk
+                  #- esp32_ble_tracker.start_scan:
+                  #    continuous: true
           else:
             - if:
                 condition:
@@ -167,8 +169,8 @@ interval:
                   # just disconnected now
                   - logger.log: API is disconnected!
                   - lambda: "id(api_connection) = false;"
-                  - switch.turn_off: ble_jk
-                  - esp32_ble_tracker.stop_scan:
+                  #- switch.turn_off: ble_jk
+                  #- esp32_ble_tracker.stop_scan:
 
       - lambda: |-
 
@@ -222,7 +224,10 @@ interval:
             }
           }
 
-          if (id(min_batt_temp).state > 15 && id(max_batt_temp).state < 36) {
+          if (isnan(id(min_batt_temp).state) || isnan(id(max_batt_temp).state)) {
+            id(maxChargeW) = 6;
+          }
+          else if (id(min_batt_temp).state > 15 && id(max_batt_temp).state < 36) {
             id(maxChargeW) = 1600;
           }
           else if (id(min_batt_temp).state < 5 || id(max_batt_temp).state > 45) {
@@ -337,8 +342,8 @@ interval:
 
 esp32_ble_tracker:
   scan_parameters:
-    interval: 640ms
-    continuous: false
+    #interval: 640ms
+    #continuous: false
     active: false
 
 ble_client:
@@ -1089,17 +1094,13 @@ sensor:
                 + (isnan(id(charging_ampsOW).state) ? 0 : id(charging_ampsOW).state)
                 - (isnan(id(inverter_amps).state) ? 0 : id(inverter_amps).state);
 
-       // reduce SOC drift by efficency loss of battery
+       // reduce SOC drift by efficiency loss of battery
        if (a > 0.1) {
-         auto ce = a * 0.992 - (0.0008 / (a / ${battCapacityAh}));
-         if (ce > 0) { 
-           return ce; 
-         }
-         else {
-           return 0;
-         }
+         return a * 0.992 - 0.0008 * ${battCapacityAh};
        }
        return a;
+ 
+      
     update_interval: 250ms
 
   - platform: integration
@@ -1112,7 +1113,12 @@ sensor:
       - throttle: 10s
     on_value:
       then:
-        - lambda: if (x > 1) { id(coulomb_counter).reset(); }
+        - lambda: |-
+            if (x > 1) {
+              id(coulomb_counter).reset();
+            } else if (x < ${battCapacityAs}) {
+              id(coulomb_counter).set_value(${battCapacityAs});
+            }
 
   - platform: template
     name: PV Batt SOC
@@ -1145,11 +1151,10 @@ sensor:
         then:
           - lambda: |-
               auto volt = id(batt_voltage_avg).state;
-              int maxC = 248400;
 
               if(volt < 44) {
                 //0%
-                id(coulomb_counter).set_value(maxC * -1);
+                id(coulomb_counter).set_value(${battCapacityAs});
               } 
               else if(volt > 53.2) {
                 id(coulomb_counter).set_value(0);
